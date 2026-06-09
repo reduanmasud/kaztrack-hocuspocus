@@ -47,15 +47,17 @@ php -r "echo bin2hex(random_bytes(32)).PHP_EOL;"   # WEBHOOK_SECRET
 ```bash
 cp .env.example .env      # fill in the values
 npm install
-node --env-file=.env server.js   # Node 20+ ; or `npm start` with the vars exported
+npm start                 # `start` loads .env automatically (Node >= 20.6)
 ```
 
 ## Deploy on xCloud (Node app)
 
 1. Create a **Node** application pointing at this repo/folder.
-2. Build command: `npm install` · Start command: `npm start` (or `node server.js`).
-3. Add the **Environment** variables: `JWT_SECRET`, `WEBHOOK_SECRET`,
-   `LARAVEL_INTERNAL_URL`. Leave `PORT` to xCloud.
+2. Build command: `npm install` · Start command: `npm start`.
+3. Provide the config **either** way — both work:
+   - put a **`.env`** file in the app root (`npm start` loads it automatically), **or**
+   - set them in xCloud's **Environment Variables** panel.
+   Required: `JWT_SECRET`, `WEBHOOK_SECRET`, `LARAVEL_INTERNAL_URL`. Leave `PORT` to xCloud.
 4. xCloud terminates TLS for you, so the public endpoint is `wss://<your-host>`.
 5. In **KazTrack's** `.env`, point the app at it and use the *same* secrets:
    ```
