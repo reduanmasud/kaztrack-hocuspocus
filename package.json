@@ -1,0 +1,19 @@
+{
+  "name": "kaztrack-hocuspocus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Real-time collaboration server (Hocuspocus + Yjs) for KazTrack collaborative docs.",
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "@blocknote/server-util": "^0.51.0",
+    "@hocuspocus/server": "^2.15.0",
+    "jsonwebtoken": "^9.0.2",
+    "yjs": "^13.6.0"
+  }
+}
