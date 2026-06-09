@@ -53,9 +53,17 @@ npm start                 # `start` loads .env automatically (Node >= 20.6)
 ## Deploy on xCloud (Node app)
 
 1. Create a **Node** application pointing at this repo/folder.
-2. Build command: `npm install` · Start command: `npm start`.
-3. Provide the config **either** way — both work:
-   - put a **`.env`** file in the app root (`npm start` loads it automatically), **or**
+2. Build command: `npm install`.
+3. **Start command:** run node **directly** — use one of:
+   - `node --env-file=.env server.js`, or
+   - `pm2 start ecosystem.config.cjs` (recommended — sane PM2 defaults).
+
+   > ⚠️ Do **not** use `npm start` under PM2. `npm` spawns node as a grandchild,
+   > so on restart the node process orphans and keeps holding the port — the next
+   > instance then crashes with `EADDRINUSE` (a 502 crash-loop). Running node
+   > directly lets PM2 signal and restart it cleanly.
+4. Provide the config **either** way — both work:
+   - put a **`.env`** file in the app root (loaded by `--env-file`), **or**
    - set them in xCloud's **Environment Variables** panel.
    Required: `JWT_SECRET`, `WEBHOOK_SECRET`, `LARAVEL_INTERNAL_URL`. Leave `PORT` to xCloud.
 4. xCloud terminates TLS for you, so the public endpoint is `wss://<your-host>`.
