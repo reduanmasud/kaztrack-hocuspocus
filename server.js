@@ -40,14 +40,44 @@ if (Buffer.byteLength(JWT_SECRET, 'utf8') < 32) {
 
 const serverEditor = ServerBlockNoteEditor.create();
 
+const log = (...a) => console.log(`[hocuspocus ${new Date().toISOString()}]`, ...a);
+
 // documentName is "doc:<id>"
 function docId(name) {
     return name.split(':')[1];
 }
 
+// Small retry wrapper so a transient KazTrack/network hiccup doesn't fail a
+// load/save outright.
+async function fetchWithRetry(url, options, tries = 3) {
+    let lastError;
+    for (let attempt = 1; attempt <= tries; attempt++) {
+        try {
+            const res = await fetch(url, options);
+            if (res.ok) return res;
+            lastError = new Error(`HTTP ${res.status}`);
+        } catch (e) {
+            lastError = e;
+        }
+        if (attempt < tries) await new Promise((r) => setTimeout(r, 250 * attempt));
+    }
+    throw lastError;
+}
+
 const server = new Hocuspocus({
     port: PORT,
     debounce: STORE_DEBOUNCE,
+
+    // Plain-HTTP health probe for xCloud / uptime checks: GET /health -> 200.
+    // Any other non-WebSocket request falls through to Hocuspocus.
+    async onRequest({ request, response }) {
+        if (request.url === '/health' || request.url === '/healthz') {
+            response.writeHead(200, { 'Content-Type': 'application/json' });
+            response.end(JSON.stringify({ status: 'ok' }));
+            return;
+        }
+        throw new Error('not handled');
+    },
 
     // Verify the Laravel-signed JWT and enforce view/edit at the protocol level.
     async onAuthenticate({ token, documentName, connection }) {
@@ -68,10 +98,10 @@ const server = new Hocuspocus({
 
     // Load the persisted Yjs state from KazTrack.
     async onLoadDocument({ documentName, document }) {
-        const res = await fetch(`${LARAVEL_INTERNAL_URL}/internal/docs/${docId(documentName)}/state`, {
-            headers: { Authorization: `Bearer ${WEBHOOK_SECRET}`, Accept: 'application/json' },
-        });
-        if (!res.ok) throw new Error(`Load failed: ${res.status}`);
+        const res = await fetchWithRetry(
+            `${LARAVEL_INTERNAL_URL}/internal/docs/${docId(documentName)}/state`,
+            { headers: { Authorization: `Bearer ${WEBHOOK_SECRET}`, Accept: 'application/json' } },
+        );
         const { ydoc_blob } = await res.json();
         if (ydoc_blob) {
             Y.applyUpdate(document, new Uint8Array(Buffer.from(ydoc_blob, 'base64')));
@@ -96,7 +126,7 @@ const server = new Hocuspocus({
             // Projection is best-effort; never block persistence of the blob.
         }
 
-        const res = await fetch(`${LARAVEL_INTERNAL_URL}/internal/docs/${docId(documentName)}/state`, {
+        await fetchWithRetry(`${LARAVEL_INTERNAL_URL}/internal/docs/${docId(documentName)}/state`, {
             method: 'POST',
             headers: {
                 Authorization: `Bearer ${WEBHOOK_SECRET}`,
@@ -105,7 +135,6 @@ const server = new Hocuspocus({
             },
             body: JSON.stringify({ ydoc_blob, blocknote_json, text_excerpt }),
         });
-        if (!res.ok) throw new Error(`Store failed: ${res.status}`);
     },
 });
 
@@ -114,7 +143,7 @@ let shuttingDown = false;
 async function shutdown(signal) {
     if (shuttingDown) return;
     shuttingDown = true;
-    console.log(`[hocuspocus] ${signal} — flushing open documents…`);
+    log(`${signal} — flushing open documents…`);
     try {
         await server.destroy();
     } catch (e) {
@@ -126,4 +155,4 @@ process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
 server.listen();
-console.log(`[hocuspocus] listening on :${PORT} → ${LARAVEL_INTERNAL_URL}`);
+log(`listening on :${PORT} → ${LARAVEL_INTERNAL_URL}`);

@@ -67,6 +67,10 @@ node --env-file=.env server.js   # Node 20+ ; or `npm start` with the vars expor
 
 ## Notes for production
 
+- **Health check:** `GET /health` (and `/healthz`) returns `{"status":"ok"}` —
+  point xCloud's uptime/health probe at it.
+- **Resilience:** loads/saves to KazTrack retry (3×, backing off) so a transient
+  hiccup doesn't fail an edit session.
 - **TLS / wss** is handled by xCloud's proxy — this app just listens on `PORT`.
 - **Keep `/internal/*` private.** It's already guarded by `WEBHOOK_SECRET`, but
   firewall it to this server's network if you can.
