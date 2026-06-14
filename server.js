@@ -40,6 +40,9 @@ async function shutdown(signal) {
 process.on('SIGTERM', () => shutdown('SIGTERM'));
 process.on('SIGINT', () => shutdown('SIGINT'));
 
-server.listen();
+server.listen().catch((e) => {
+  console.error('[hocuspocus] failed to bind', e);
+  process.exit(1);
+});
 const count = (config.adminEnabled ? store.all().length : 0) + (config.legacy ? 1 : 0);
 log(`listening on :${config.port} — admin ${config.adminEnabled ? 'enabled' : 'disabled'}, ${count} backend(s)`);

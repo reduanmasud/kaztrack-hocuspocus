@@ -59,7 +59,15 @@ export function buildServer({ store, config, adminRouter }) {
     // own default "200 OK" response after our hook runs (see Hocuspocus
     // requestHandler: `catch(error) { if (error) throw error; }` — falsy is swallowed).
     async onRequest({ request, response }) {
-      await adminRouter.handle(request, response);
+      const handled = await adminRouter.handle(request, response);
+      if (!handled && !response.headersSent) {
+        response.writeHead(404, { 'Content-Type': 'text/plain' });
+        response.end('Not found');
+      }
+      // Throw a falsy value to prevent Hocuspocus from appending its own
+      // default "200 OK" response after our hook runs.
+      // Hocuspocus requestHandler: `catch(error) { if (error) throw error; }`
+      // — falsy errors are swallowed, truthy ones crash the process.
       // eslint-disable-next-line no-throw-literal
       throw null;
     },
