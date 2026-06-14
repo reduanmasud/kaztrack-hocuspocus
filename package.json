@@ -1,8 +1,13 @@
 {
   "name": "kaztrack-hocuspocus",
   "version": "1.0.0",
-  "private": true,
   "description": "Real-time collaboration server (Hocuspocus + Yjs) for KazTrack collaborative docs.",
+  "license": "MIT",
+  "author": "Reduan Masud",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/reduanmasud/kaztrack-hocuspocus.git"
+  },
   "type": "module",
   "engines": {
     "node": ">=18"
