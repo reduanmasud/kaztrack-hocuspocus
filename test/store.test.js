@@ -75,3 +75,27 @@ test('corrupt file refuses to load', () => {
   fs.writeFileSync(store.file, '{ not valid json');
   assert.throws(() => new BackendStore({ dataDir: store.dir, adminSecret: 'admin-secret-xyz-123456' }));
 });
+
+test('rejects missing name or url', () => {
+  const store = tmpStore();
+  assert.throws(() => store.create({ name: '', url: 'https://a.test' }), /name is required/);
+  assert.throws(() => store.create({ name: 'A', url: '' }), /url is required/);
+});
+
+test('rejects url with embedded credentials', () => {
+  const store = tmpStore();
+  assert.throws(() => store.create({ name: 'A', url: 'https://user:pass@a.test' }), /credentials/);
+});
+
+test('non-array store file refuses to load', () => {
+  const store = tmpStore();
+  store.create({ name: 'A', url: 'https://a.test' });
+  fs.writeFileSync(store.file, '{"not":"an array"}');
+  assert.throws(() => new BackendStore({ dataDir: store.dir, adminSecret: 'admin-secret-xyz-123456' }), /corrupt/);
+});
+
+test('wrong admin key refuses to load', () => {
+  const store = tmpStore();
+  store.create({ name: 'A', url: 'https://a.test' });
+  assert.throws(() => new BackendStore({ dataDir: store.dir, adminSecret: 'a-totally-different-key-000000' }));
+});
