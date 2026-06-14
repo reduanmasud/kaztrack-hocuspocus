@@ -50,7 +50,8 @@ export function dashboardPage({ backends, legacy, justCreated } = {}) {
         <form method="post" action="/api/backends/${b.id}/regenerate" style="display:inline">
           <button class="ghost" type="submit">Regenerate secrets</button></form>
         <form method="post" action="/api/backends/${b.id}/delete" style="display:inline"
-              onsubmit="return confirm('Delete ${escapeHtml(b.name)}?')">
+              data-name="${escapeHtml(b.name)}"
+              onsubmit="return confirm('Delete ' + this.dataset.name + '?')">
           <button class="danger" type="submit">Delete</button></form>
       </td>
     </tr>`).join('');

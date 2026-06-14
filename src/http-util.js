@@ -4,7 +4,11 @@ export function parseCookies(req) {
   for (const part of header.split(';')) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
-    out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
+    const key = part.slice(0, idx).trim();
+    const rawVal = part.slice(idx + 1).trim();
+    let val;
+    try { val = decodeURIComponent(rawVal); } catch { val = rawVal; }
+    out[key] = val;
   }
   return out;
 }
