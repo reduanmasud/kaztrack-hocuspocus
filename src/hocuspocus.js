@@ -15,6 +15,7 @@ export function resolveBackend({ token, documentName, backends }) {
   for (const backend of backends) {
     try {
       const claims = jwt.verify(token, backend.jwtSecret);
+      if (claims.doc == null) continue; // token must name a specific doc
       if (`doc:${claims.doc}` === documentName) {
         return { backend, claims };
       }

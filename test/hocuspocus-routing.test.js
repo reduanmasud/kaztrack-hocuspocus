@@ -30,3 +30,8 @@ test('unknown secret is rejected', () => {
   const token = jwt.sign({ doc: '42', sub: 'u1', perm: 'edit' }, 'c'.repeat(40));
   assert.equal(resolveBackend({ token, documentName: 'doc:42', backends }), null);
 });
+
+test('token without a doc claim is rejected (no doc:undefined match)', () => {
+  const token = jwt.sign({ sub: 'u1', perm: 'edit' }, backends[0].jwtSecret);
+  assert.equal(resolveBackend({ token, documentName: 'doc:undefined', backends }), null);
+});
