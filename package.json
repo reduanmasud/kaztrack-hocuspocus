@@ -13,7 +13,8 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node --env-file=.env server.js"
+    "start": "node --env-file=.env server.js",
+    "test": "node --test"
   },
   "dependencies": {
     "@blocknote/server-util": "^0.51.0",
