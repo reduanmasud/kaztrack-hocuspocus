@@ -31,6 +31,7 @@ multiple KazTrack backends**.
 | `PORT` | no | Listen port. **xCloud sets this automatically.** |
 | `ADMIN_SECRET` | yes* | Login secret for the admin UI (≥ 32 chars). Enables registering backends in the browser. |
 | `DATA_DIR` | no | Where the encrypted backends file lives (default `./data`). |
+| `STORE_DEBOUNCE_MS` | no | How long edits settle before a save is written back (default `2000`). |
 | `LARAVEL_INTERNAL_URL` | no | Legacy single-backend URL. |
 | `JWT_SECRET` | no | Legacy single-backend JWT secret. |
 | `WEBHOOK_SECRET` | no | Legacy single-backend webhook secret. |
@@ -68,7 +69,8 @@ Environment Variables panel.
    then `php artisan config:clear`.
 
 Repeat step 3–5 for each additional backend. You can also regenerate secrets
-(e.g. after a rotation) or delete a backend from the same dashboard.
+(e.g. after a rotation) or delete a backend from the same dashboard. To change a
+backend's name or URL, delete it and re-create it.
 
 **Encrypted store:**
 Backends are persisted to `DATA_DIR/backends.json` (default `./data/backends.json`),

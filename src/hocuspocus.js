@@ -79,6 +79,10 @@ export function buildServer({ store, config, adminRouter }) {
       const resolved = resolveBackend({ token, documentName, backends: backends() });
       if (!resolved) throw new Error('Invalid token');
       if (resolved.claims.perm === 'view') connection.readOnly = true;
+      const existing = docBackend.get(documentName);
+      if (existing && existing.id !== resolved.backend.id) {
+        log(`WARN: ${documentName} already mapped to backend ${existing.id}; now resolving to ${resolved.backend.id}`);
+      }
       docBackend.set(documentName, resolved.backend);
       return { userId: resolved.claims.sub, permission: resolved.claims.perm, backendId: resolved.backend.id };
     },

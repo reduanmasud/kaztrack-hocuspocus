@@ -36,3 +36,16 @@ test('honors PORT, DATA_DIR, STORE_DEBOUNCE_MS', () => {
   assert.equal(c.dataDir, '/tmp/d');
   assert.equal(c.storeDebounce, 500);
 });
+
+test('ADMIN_SECRET shorter than 32 chars throws', () => {
+  assert.throws(() => loadConfig({ ADMIN_SECRET: 'short' }), /at least 32/);
+});
+
+test('invalid PORT throws', () => {
+  assert.throws(() => loadConfig({ ADMIN_SECRET: 'x'.repeat(32), PORT: 'abc' }), /PORT/);
+  assert.throws(() => loadConfig({ ADMIN_SECRET: 'x'.repeat(32), PORT: '70000' }), /PORT/);
+});
+
+test('invalid STORE_DEBOUNCE_MS throws', () => {
+  assert.throws(() => loadConfig({ ADMIN_SECRET: 'x'.repeat(32), STORE_DEBOUNCE_MS: 'abc' }), /STORE_DEBOUNCE_MS/);
+});
