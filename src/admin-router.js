@@ -5,16 +5,33 @@ import { parseCookies, readBody, parseForm, sendHtml, sendJson, redirect } from 
 
 const COOKIE = 'hp_session';
 const RATE_WINDOW_MS = 60_000;
-const RATE_MAX = 8;
+const RATE_MAX = 8; // up to 8 POST /login attempts per IP per window before blocking
 
 export function createAdminRouter({ store, config }) {
   const attempts = new Map(); // ip -> { count, resetAt }
 
   function rateLimited(ip, now = Date.now()) {
+    // Opportunistically evict expired entries to keep the map bounded.
+    if (attempts.size > 1000) {
+      for (const [k, v] of attempts) if (now > v.resetAt) attempts.delete(k);
+    }
     const e = attempts.get(ip);
     if (!e || now > e.resetAt) { attempts.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS }); return false; }
-    e.count += 1;
-    return e.count > RATE_MAX;
+    // Fix 4: immutable update — replace entry rather than mutate in place.
+    const newCount = e.count + 1;
+    attempts.set(ip, { ...e, count: newCount });
+    return newCount > RATE_MAX;
+  }
+
+  // Fix 2: trust X-Forwarded-For only when the connection comes from loopback
+  // (i.e. the xCloud TLS proxy), otherwise use the socket address directly.
+  function clientIp(req) {
+    const sock = req.socket.remoteAddress || 'unknown';
+    if (sock === '127.0.0.1' || sock === '::1' || sock === '::ffff:127.0.0.1') {
+      const fwd = req.headers['x-forwarded-for'];
+      if (fwd) return String(fwd).split(',')[0].trim();
+    }
+    return sock;
   }
 
   function isAuthed(req) {
@@ -27,10 +44,13 @@ export function createAdminRouter({ store, config }) {
     sendHtml(res, status, dashboardPage({ backends: store.list(), legacy: config.legacy, justCreated }));
   }
 
-  async function handle(req, res) {
+  // Fix 1: inner route function contains the real logic; handle() wraps it so
+  // any unhandled rejection (e.g. readBody abort) becomes a clean 400 instead
+  // of crashing the process.
+  async function route(req, res) {
     const url = new URL(req.url, 'http://localhost');
     const p = url.pathname;
-    const ip = req.socket.remoteAddress || 'unknown';
+    const ip = clientIp(req);
 
     if (p === '/health' || p === '/healthz') { sendJson(res, 200, { status: 'ok' }); return true; }
 
@@ -96,6 +116,15 @@ export function createAdminRouter({ store, config }) {
     }
 
     return false; // not an admin route → let Hocuspocus handle it
+  }
+
+  async function handle(req, res) {
+    try {
+      return await route(req, res);
+    } catch (err) {
+      if (!res.headersSent) sendJson(res, 400, { error: 'Bad request' });
+      return true;
+    }
   }
 
   return { handle };

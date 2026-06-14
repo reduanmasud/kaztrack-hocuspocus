@@ -96,3 +96,56 @@ test('delete removes a backend', async () => {
   assert.equal(store.all().length, 0);
   server.close();
 });
+
+test('rate limits repeated login attempts', async () => {
+  const { server, port } = await startServer();
+  let last;
+  for (let i = 0; i < 10; i++) last = await req(port, 'POST', '/login', { body: 'secret=wrong' });
+  assert.equal(last.status, 429);
+  server.close();
+});
+
+test('logout clears the cookie', async () => {
+  const { server, port } = await startServer();
+  const login = await req(port, 'POST', '/login', { body: `secret=${ADMIN_SECRET}` });
+  const cookie = login.headers['set-cookie'][0].split(';')[0];
+  const out = await req(port, 'POST', '/logout', { cookie, body: '' });
+  assert.equal(out.status, 302);
+  assert.match(out.headers['set-cookie'][0], /Max-Age=0/);
+  server.close();
+});
+
+test('regenerate returns new secrets for an existing backend', async () => {
+  const { server, port, store } = await startServer();
+  const login = await req(port, 'POST', '/login', { body: `secret=${ADMIN_SECRET}` });
+  const cookie = login.headers['set-cookie'][0].split(';')[0];
+  await req(port, 'POST', '/api/backends', { cookie, body: 'name=Acme&url=https://acme.test' });
+  const id = store.list()[0].id;
+  const before = store.all()[0].jwtSecret;
+  const res = await req(port, 'POST', `/api/backends/${id}/regenerate`, { cookie, body: '' });
+  assert.equal(res.status, 200);
+  assert.notEqual(store.all()[0].jwtSecret, before);
+  server.close();
+});
+
+test('adminEnabled:false serves disabled page and /api/* falls through', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hp-router-disabled-'));
+  const store = new BackendStore({ dataDir: dir, adminSecret: '' });
+  const config = { adminSecret: '', adminEnabled: false, legacy: null };
+  const router = createAdminRouter({ store, config });
+  const server = http.createServer(async (req, res) => {
+    if (!(await router.handle(req, res))) { res.writeHead(404); res.end('nf'); }
+  });
+  const port = await new Promise((resolve) => {
+    server.listen(0, () => resolve(server.address().port));
+  });
+
+  const home = await req(port, 'GET', '/');
+  assert.match(home.body, /Admin disabled/);
+
+  const api = await req(port, 'POST', '/api/backends', { body: 'name=X&url=https://x.test' });
+  assert.equal(api.status, 404);
+  assert.equal(api.body, 'nf');
+
+  server.close();
+});
