@@ -27,3 +27,17 @@ test('constantTimeEqual compares correctly', () => {
   assert.equal(constantTimeEqual('abc', 'abd'), false);
   assert.equal(constantTimeEqual('abc', 'abcd'), false);
 });
+
+test('constantTimeEqual handles non-string and empty input', () => {
+  assert.equal(constantTimeEqual(42, 42), true);
+  // String(null) === 'null', so these are equal after coercion
+  assert.equal(constantTimeEqual(null, 'null'), true);
+  // A non-null value that differs in length should not match
+  assert.equal(constantTimeEqual(null, 'not-null'), false);
+  assert.equal(constantTimeEqual('', ''), true);
+});
+
+test('encrypt/decrypt reject a non-Buffer key', () => {
+  assert.throws(() => encrypt('x', 'not-a-buffer-key'), /32-byte Buffer/);
+  assert.throws(() => decrypt({ iv: '', tag: '', ct: '' }, 'nope'), /32-byte Buffer/);
+});
