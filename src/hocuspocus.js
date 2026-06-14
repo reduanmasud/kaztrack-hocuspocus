@@ -53,6 +53,9 @@ export function buildServer({ store, config, adminRouter }) {
   const server = new Hocuspocus({
     port: config.port,
     debounce: config.storeDebounce,
+    // We install our own SIGTERM/SIGINT handlers (server.js) that flush before
+    // exit; disable Hocuspocus's built-in ones so they don't race/pre-empt us.
+    stopOnSignals: false,
 
     // Route plain-HTTP requests to the admin router; let WS upgrades fall through.
     // Throw a falsy value in all cases to prevent Hocuspocus from appending its
