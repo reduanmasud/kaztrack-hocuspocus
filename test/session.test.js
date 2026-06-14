@@ -33,3 +33,9 @@ test('garbage tokens fail safely', () => {
   assert.equal(verifySession('nodot', SECRET), false);
   assert.equal(verifySession(undefined, SECRET), false);
 });
+
+test('non-string secret fails safely (no throw)', () => {
+  const token = issueSession(SECRET);
+  assert.equal(verifySession(token, null), false);
+  assert.equal(verifySession(token, undefined), false);
+});

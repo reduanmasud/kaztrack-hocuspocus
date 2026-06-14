@@ -13,6 +13,7 @@ export function issueSession(secret, ttlMs = DEFAULT_TTL_MS, now = Date.now()) {
 
 export function verifySession(token, secret, now = Date.now()) {
   if (typeof token !== 'string' || !token.includes('.')) return false;
+  if (typeof secret !== 'string') return false;
   const [payload, sig] = token.split('.');
   if (!payload || !sig) return false;
   const expected = hmac(payload, secret);
