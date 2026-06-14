@@ -41,7 +41,7 @@ async function fetchWithRetry(url, options, tries = 3) {
   throw lastError;
 }
 
-export function buildServer({ store, config }) {
+export function buildServer({ store, config, adminRouter }) {
   // Resolve the live backend set: dynamic (from store) + optional legacy.
   function backends() {
     const dynamic = config.adminEnabled ? store.all() : [];
@@ -53,6 +53,16 @@ export function buildServer({ store, config }) {
   const server = new Hocuspocus({
     port: config.port,
     debounce: config.storeDebounce,
+
+    // Route plain-HTTP requests to the admin router; let WS upgrades fall through.
+    // Throw a falsy value in all cases to prevent Hocuspocus from appending its
+    // own default "200 OK" response after our hook runs (see Hocuspocus
+    // requestHandler: `catch(error) { if (error) throw error; }` — falsy is swallowed).
+    async onRequest({ request, response }) {
+      await adminRouter.handle(request, response);
+      // eslint-disable-next-line no-throw-literal
+      throw null;
+    },
 
     async onAuthenticate({ token, documentName, connection }) {
       const resolved = resolveBackend({ token, documentName, backends: backends() });
