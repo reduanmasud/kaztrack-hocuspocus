@@ -2,6 +2,8 @@ import { Hocuspocus } from '@hocuspocus/server';
 import jwt from 'jsonwebtoken';
 import * as Y from 'yjs';
 import { ServerBlockNoteEditor } from '@blocknote/server-util';
+import { constantTimeEqual } from './crypto.js';
+import { readBody } from './http-util.js';
 
 const serverEditor = ServerBlockNoteEditor.create();
 const log = (...a) => console.log(`[hocuspocus ${new Date().toISOString()}]`, ...a);
@@ -22,6 +24,18 @@ export function resolveBackend({ token, documentName, backends }) {
     } catch {
       // wrong secret for this backend — keep trying
     }
+  }
+  return null;
+}
+
+// Resolve the backend a content-injection request belongs to by matching its
+// bearer secret against each backend's webhookSecret (constant-time). An
+// empty/absent secret never matches — constantTimeEqual('', '') is true, but a
+// caller with no secret must not authenticate against any backend.
+export function resolveBackendByWebhookSecret(secret, backends) {
+  if (!secret) return null;
+  for (const backend of backends) {
+    if (constantTimeEqual(secret, backend.webhookSecret)) return backend;
   }
   return null;
 }
@@ -62,6 +76,16 @@ export function buildServer({ store, config, adminRouter }) {
     // own default "200 OK" response after our hook runs (see Hocuspocus
     // requestHandler: `catch(error) { if (error) throw error; }` — falsy is swallowed).
     async onRequest({ request, response }) {
+      // Content injection (Laravel -> sidecar): POST /documents/{id}/content.
+      // Handled here, before the admin router, because it needs the live
+      // Hocuspocus instance (openDirectConnection) and the backend set.
+      const contentMatch = (request.url || '').match(/^\/documents\/(\d+)\/content$/);
+      if (request.method === 'POST' && contentMatch) {
+        await handleContentInjection(request, response, contentMatch[1]);
+        // eslint-disable-next-line no-throw-literal
+        throw null;
+      }
+
       const handled = await adminRouter.handle(request, response);
       if (!handled && !response.headersSent) {
         response.writeHead(404, { 'Content-Type': 'text/plain' });
@@ -129,6 +153,57 @@ export function buildServer({ store, config, adminRouter }) {
       if (clientsCount === 0) docBackend.delete(documentName);
     },
   });
+
+  // Inject Markdown into a document's body via a direct connection so the change
+  // merges into any live editing session and persists through onStoreDocument.
+  // Seeds docBackend BEFORE opening because openDirectConnection skips
+  // onAuthenticate; onDisconnect clears the mapping after the final store.
+  async function setDocumentContent(documentName, backend, markdown) {
+    docBackend.set(documentName, backend);
+    const blocks = await serverEditor.tryParseMarkdownToBlocks(markdown || '');
+    // BlockNote requires at least one block; fall back to an empty paragraph.
+    const safeBlocks = blocks.length > 0 ? blocks : [{ type: 'paragraph' }];
+
+    const connection = await server.openDirectConnection(documentName);
+    try {
+      await connection.transact((document) => {
+        // Replace semantics on the LIVE fragment the editor + projection read.
+        const fragment = document.getXmlFragment('document-store');
+        fragment.delete(0, fragment.length);
+        serverEditor.blocksToYXmlFragment(safeBlocks, fragment);
+      });
+    } finally {
+      await connection.disconnect();
+    }
+  }
+
+  async function handleContentInjection(request, response, documentId) {
+    const send = (status, payload) => {
+      if (!response.headersSent) {
+        response.writeHead(status, { 'Content-Type': 'application/json' });
+        response.end(JSON.stringify(payload));
+      }
+    };
+    try {
+      const auth = request.headers.authorization || '';
+      const secret = auth.startsWith('Bearer ') ? auth.slice(7) : '';
+      const backend = resolveBackendByWebhookSecret(secret, backends());
+      if (!backend) {
+        send(401, { ok: false, error: 'Unauthorized' });
+        return;
+      }
+
+      const { markdown } = JSON.parse((await readBody(request, 2_000_000)) || '{}');
+      await setDocumentContent(`doc:${documentId}`, backend, typeof markdown === 'string' ? markdown : '');
+      send(200, { ok: true });
+    } catch (e) {
+      if (e && e.message === 'Body too large') {
+        send(400, { ok: false, error: 'Payload too large' });
+        return;
+      }
+      send(500, { ok: false, error: String(e?.message || e) });
+    }
+  }
 
   return { server, log };
 }
