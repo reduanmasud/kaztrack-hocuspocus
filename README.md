@@ -12,7 +12,10 @@ encrypted on disk.
         │  wss://  (live edits, Yjs CRDT)
         ▼
   THIS server  ── resolves backend by verifying per-document JWT
-        │
+        │  ▲
+        │  │  POST /documents/{id}/content   (Bearer webhook secret, { markdown })
+        │  │  ── KazTrack server-to-server content injection (doc_create / doc_set_content)
+        │  │
         │  HTTPS + per-backend webhook secret
         ▼
   KazTrack  /internal/docs/{id}/state   (load on open, save on idle)
@@ -23,6 +26,24 @@ backend it came from. The server tries each registered backend's `JWT_SECRET`
 until one verifies; the matching backend's URL + `WEBHOOK_SECRET` is then used
 for all load/save calls on that connection. So **one deployment handles
 multiple KazTrack backends**.
+
+### Content injection — `POST /documents/{id}/content`
+
+KazTrack's MCP tools (`doc_create`, `doc_set_content`) seed or replace a
+document body from Markdown. PHP cannot build a Yjs update, so KazTrack POSTs the
+Markdown here and this server applies it through a direct connection — merging
+into any live editing session and persisting via the normal save path.
+
+- **Auth:** `Authorization: Bearer <webhook secret>`. The secret is matched
+  (constant-time) against each registered backend's `WEBHOOK_SECRET`; an unknown
+  secret gets `401`.
+- **Body:** `{ "markdown": "…" }`. Replaces the **entire** body.
+- **Response:** `200 { "ok": true }` on success; `{ "ok": false, "error": … }`
+  with `401` / `400` / `500` otherwise.
+- Runs on the **same port** as the WebSocket — no extra listener. On the KazTrack
+  side set `HOCUSPOCUS_INTERNAL_URL` to this server's base URL (e.g.
+  `https://hocuspocus-server.example.com`) and `HOCUSPOCUS_WEBHOOK_SECRET` to the
+  backend's webhook secret.
 
 ## Configuration
 
