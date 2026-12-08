@@ -4,9 +4,14 @@ import * as Y from 'yjs';
 import { ServerBlockNoteEditor } from '@blocknote/server-util';
 import { constantTimeEqual } from './crypto.js';
 import { readBody } from './http-util.js';
+import { MODES, SectionNotFoundError } from './content.js';
+import { createWriter } from './writer.js';
 
 const serverEditor = ServerBlockNoteEditor.create();
 const log = (...a) => console.log(`[hocuspocus ${new Date().toISOString()}]`, ...a);
+
+class DocumentInUseError extends Error {}
+class SaveFailedError extends Error {}
 
 function docId(name) {
   return name.split(':')[1];
@@ -46,7 +51,7 @@ async function fetchWithRetry(url, options, tries = 3) {
     try {
       const res = await fetch(url, options);
       if (res.ok) return res;
-      lastError = new Error(`HTTP ${res.status}`);
+      lastError = Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
     } catch (e) {
       lastError = e;
     }
@@ -62,11 +67,47 @@ export function buildServer({ store, config, adminRouter }) {
     return config.legacy ? [...dynamic, config.legacy] : dynamic;
   }
 
-  const docBackend = new Map(); // documentName -> backend (for stores)
+  // documentName -> the backend whose document is in memory (or loading) under
+  // that name. Names are only `doc:{id}`, so two backends can share one: the
+  // first holds it until the document leaves memory.
+  const docBackend = new Map();
+
+  function claim(documentName, backend) {
+    const owner = docBackend.get(documentName);
+    if (owner && owner.url !== backend.url) {
+      throw new DocumentInUseError('A document with this id is open for another backend. Try again later.');
+    }
+    docBackend.set(documentName, backend);
+  }
+
+  // Documents whose last save failed. Each is kept in memory, by counting it as
+  // connected, and saved again until the app takes it.
+  const unsaved = new Map(); // document -> { payload, timer }
+
+  function holdUnsaved(payload) {
+    const { document } = payload;
+    if (!unsaved.has(document)) document.addDirectConnection();
+    clearTimeout(unsaved.get(document)?.timer);
+    const timer = setTimeout(() => saveNow(payload), config.saveRetryMs ?? 5000);
+    unsaved.set(document, { payload, timer });
+  }
+
+  function release(document) {
+    if (!unsaved.has(document)) return;
+    clearTimeout(unsaved.get(document).timer);
+    unsaved.delete(document);
+    document.removeDirectConnection();
+  }
+
+  // Failures are logged by Hocuspocus and scheduled again by onStoreDocument.
+  function saveNow(payload) {
+    return Promise.resolve(server.storeDocumentHooks(payload.document, payload, true)).catch(() => {});
+  }
 
   const server = new Hocuspocus({
     port: config.port,
-    debounce: config.storeDebounce,
+    // 0 would save inline, where a failure has nobody to catch it (see below).
+    debounce: Math.max(1, config.storeDebounce),
     // We install our own SIGTERM/SIGINT handlers (server.js) that flush before
     // exit; disable Hocuspocus's built-in ones so they don't race/pre-empt us.
     stopOnSignals: false,
@@ -103,27 +144,41 @@ export function buildServer({ store, config, adminRouter }) {
       const resolved = resolveBackend({ token, documentName, backends: backends() });
       if (!resolved) throw new Error('Invalid token');
       if (resolved.claims.perm === 'view') connection.readOnly = true;
-      const existing = docBackend.get(documentName);
-      if (existing && existing.id !== resolved.backend.id) {
-        log(`WARN: ${documentName} already mapped to backend ${existing.id}; now resolving to ${resolved.backend.id}`);
+      try {
+        claim(documentName, resolved.backend);
+      } catch (e) {
+        log(`WARN: refused ${documentName} for backend ${resolved.backend.id}: another backend has it open`);
+        throw e;
       }
-      docBackend.set(documentName, resolved.backend);
       return { userId: resolved.claims.sub, permission: resolved.claims.perm, backendId: resolved.backend.id };
     },
 
     async onLoadDocument({ documentName, document }) {
       const backend = docBackend.get(documentName);
       if (!backend) throw new Error('No backend for document');
-      const res = await fetchWithRetry(
-        `${backend.url}/internal/docs/${docId(documentName)}/state`,
-        { headers: { Authorization: `Bearer ${backend.webhookSecret}`, Accept: 'application/json' } },
-      );
-      const { ydoc_blob } = await res.json();
-      if (ydoc_blob) Y.applyUpdate(document, new Uint8Array(Buffer.from(ydoc_blob, 'base64')));
+      try {
+        const res = await fetchWithRetry(
+          `${backend.url}/internal/docs/${docId(documentName)}/state`,
+          { headers: { Authorization: `Bearer ${backend.webhookSecret}`, Accept: 'application/json' } },
+        );
+        const { ydoc_blob } = await res.json();
+        if (ydoc_blob) Y.applyUpdate(document, new Uint8Array(Buffer.from(ydoc_blob, 'base64')));
+      } catch (e) {
+        docBackend.delete(documentName);
+        throw e;
+      }
+      // Yjs emits this at the moment the document leaves memory. The last save
+      // runs before that, after the last person has disconnected.
+      document.once('destroy', () => docBackend.delete(documentName));
       return document;
     },
 
-    async onStoreDocument({ documentName, document }) {
+    async onStoreDocument(payload) {
+      const { documentName, document } = payload;
+      // A person's edit during an AI write would save a half-typed document.
+      // The writer saves the finished one when it disconnects.
+      if (writer.isTyping(documentName)) return;
+
       const backend = docBackend.get(documentName);
       if (!backend) throw new Error('No backend for document');
 
@@ -138,44 +193,39 @@ export function buildServer({ store, config, adminRouter }) {
         // projection is best-effort
       }
 
-      await fetchWithRetry(`${backend.url}/internal/docs/${docId(documentName)}/state`, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${backend.webhookSecret}`,
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-        },
-        body: JSON.stringify({ ydoc_blob, blocknote_json, text_excerpt }),
-      });
+      try {
+        await fetchWithRetry(`${backend.url}/internal/docs/${docId(documentName)}/state`, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${backend.webhookSecret}`,
+            'Content-Type': 'application/json',
+            Accept: 'application/json',
+          },
+          body: JSON.stringify({ ydoc_blob, blocknote_json, text_excerpt }),
+        });
+      } catch (e) {
+        // A refusal (the document is gone, say) will not change by retrying.
+        if (e.status >= 400 && e.status < 500 && e.status !== 429) {
+          release(document);
+          throw e;
+        }
+        holdUnsaved(payload);
+        throw new SaveFailedError(`Save failed: ${e.message}`);
+      }
+      release(document);
     },
 
-    async onDisconnect({ documentName, clientsCount }) {
-      if (clientsCount === 0) docBackend.delete(documentName);
-    },
   });
 
-  // Inject Markdown into a document's body via a direct connection so the change
-  // merges into any live editing session and persists through onStoreDocument.
-  // Seeds docBackend BEFORE opening because openDirectConnection skips
-  // onAuthenticate; onDisconnect clears the mapping after the final store.
-  async function setDocumentContent(documentName, backend, markdown) {
-    docBackend.set(documentName, backend);
-    const blocks = await serverEditor.tryParseMarkdownToBlocks(markdown || '');
-    // BlockNote requires at least one block; fall back to an empty paragraph.
-    const safeBlocks = blocks.length > 0 ? blocks : [{ type: 'paragraph' }];
+  // Nothing awaits a save run by Hocuspocus's timer, so one failed save would
+  // crash the process and every unsaved document with it. Hocuspocus has already
+  // logged the error by then. Immediate saves (wait 0) still report to callers.
+  const { debounce } = server.debouncer;
+  server.debouncer.debounce = (id, save, wait, maxWait) => (
+    debounce(id, wait === 0 ? save : () => save().catch(() => {}), wait, maxWait)
+  );
 
-    const connection = await server.openDirectConnection(documentName);
-    try {
-      await connection.transact((document) => {
-        // Replace semantics on the LIVE fragment the editor + projection read.
-        const fragment = document.getXmlFragment('document-store');
-        fragment.delete(0, fragment.length);
-        serverEditor.blocksToYXmlFragment(safeBlocks, fragment);
-      });
-    } finally {
-      await connection.disconnect();
-    }
-  }
+  const writer = createWriter({ server, editor: serverEditor });
 
   async function handleContentInjection(request, response, documentId) {
     const send = (status, payload) => {
@@ -193,17 +243,61 @@ export function buildServer({ store, config, adminRouter }) {
         return;
       }
 
-      const { markdown } = JSON.parse((await readBody(request, 2_000_000)) || '{}');
-      await setDocumentContent(`doc:${documentId}`, backend, typeof markdown === 'string' ? markdown : '');
+      const { markdown, mode = 'replace', section = null, author = null } = JSON.parse(
+        (await readBody(request, 2_000_000)) || '{}',
+      );
+      if (!MODES.includes(mode)) {
+        send(422, { ok: false, error: `Unknown mode "${mode}".` });
+        return;
+      }
+      const text = (value) => (typeof value === 'string' && value.trim() !== '' ? value : null);
+      const documentName = `doc:${documentId}`;
+      await writer.write(documentName, typeof markdown === 'string' ? markdown : '', {
+        mode,
+        section: text(section),
+        // Shown to everyone watching, so keep it short.
+        author: text(author) && Array.from(author.trim()).slice(0, 80).join(''),
+        // A direct connection skips onAuthenticate, so claim the name here.
+        claim: () => claim(documentName, backend),
+      });
       send(200, { ok: true });
     } catch (e) {
       if (e && e.message === 'Body too large') {
         send(400, { ok: false, error: 'Payload too large' });
         return;
       }
+      // 422 is the status whose message KazTrack passes on to the caller.
+      if (e instanceof SectionNotFoundError || e instanceof DocumentInUseError) {
+        send(422, { ok: false, error: e.message });
+        return;
+      }
+      if (e instanceof SaveFailedError) {
+        send(422, {
+          ok: false,
+          error: 'The change was made but is not saved yet; saving is being retried. Do not send it again.',
+        });
+        return;
+      }
       send(500, { ok: false, error: String(e?.message || e) });
     }
   }
 
-  return { server, log };
+  // Finish writes in progress, save what is held, and give up after timeoutMs:
+  // a document the app will not take must not stop the process from exiting.
+  async function close(timeoutMs = 4000) {
+    writer.hurry();
+    for (const { payload } of unsaved.values()) saveNow(payload);
+    let timer;
+    const gaveUp = new Promise((resolve) => {
+      timer = setTimeout(() => {
+        log(`WARN: exiting with ${server.documents.size} document(s) not saved`);
+        resolve();
+      }, timeoutMs);
+    });
+    await Promise.race([server.destroy(), gaveUp]);
+    clearTimeout(timer);
+    for (const { timer: retry } of unsaved.values()) clearTimeout(retry);
+  }
+
+  return { server, log, writer, close };
 }
