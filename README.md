@@ -29,17 +29,31 @@ multiple KazTrack backends**.
 
 ### Content injection — `POST /documents/{id}/content`
 
-KazTrack's MCP tools (`doc_create`, `doc_set_content`) seed or replace a
+KazTrack's MCP tools (`doc_create`, `doc_set_content`) seed or change a
 document body from Markdown. PHP cannot build a Yjs update, so KazTrack POSTs the
 Markdown here and this server applies it through a direct connection — merging
 into any live editing session and persisting via the normal save path.
 
+People who have the document open see an `<author> (AI)` cursor typing the
+change (at most about 8 seconds). The request returns only after the finished
+text is saved. Nothing half-typed is ever saved.
+
 - **Auth:** `Authorization: Bearer <webhook secret>`. The secret is matched
   (constant-time) against each registered backend's `WEBHOOK_SECRET`; an unknown
   secret gets `401`.
-- **Body:** `{ "markdown": "…" }`. Replaces the **entire** body.
+- **Body:** `{ "markdown": "…", "mode": "…", "section": "…", "author": "…" }`.
+  - `mode`: `replace` (default), `append` or `prepend`.
+  - `section`: a heading's text; the write then touches only what is under it.
+  - Without `section`, `replace` rewrites the **whole** body.
+  - `author`: the name shown on the typing cursor.
 - **Response:** `200 { "ok": true }` on success; `{ "ok": false, "error": … }`
-  with `401` / `400` / `500` otherwise.
+  with `401` (unknown secret), `422` (unknown mode or section, another backend
+  has a document with this id open, or the change is not saved yet), `400` (too
+  large) or `500`.
+- **Shared ids:** while one backend's `doc:{id}` is open, other backends cannot
+  open or write their document with the same id.
+- **Failed saves:** the document stays in memory and is saved again every 5
+  seconds until the app accepts it (not after a `4xx` refusal).
 - Runs on the **same port** as the WebSocket — no extra listener. On the KazTrack
   side set `HOCUSPOCUS_INTERNAL_URL` to this server's base URL (e.g.
   `https://hocuspocus-server.example.com`) and `HOCUSPOCUS_WEBHOOK_SECRET` to the

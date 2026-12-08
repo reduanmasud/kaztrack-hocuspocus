@@ -21,5 +21,8 @@
     "@hocuspocus/server": "^2.15.0",
     "jsonwebtoken": "^9.0.2",
     "yjs": "^13.6.0"
+  },
+  "devDependencies": {
+    "@hocuspocus/provider": "^2.15.3"
   }
 }

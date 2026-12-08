@@ -23,7 +23,7 @@ if (config.adminEnabled) {
 }
 
 const adminRouter = createAdminRouter({ store, config });
-const { server, log } = buildServer({ store, config, adminRouter });
+const { server, log, close } = buildServer({ store, config, adminRouter });
 
 let shuttingDown = false;
 async function shutdown(signal) {
@@ -31,7 +31,7 @@ async function shutdown(signal) {
   shuttingDown = true;
   log(`${signal} — flushing open documents…`);
   try {
-    await server.destroy();
+    await close();
   } catch (e) {
     console.error('[hocuspocus] shutdown error', e);
   }
